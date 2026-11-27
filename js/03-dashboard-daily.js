@@ -2364,29 +2364,58 @@ const drQtyFromReport = r => Object.fromEntries(DR_QTY_ITEMS.map(q => [q.trip, +
    改善基準告示でいう「拘束時間」と同じ数字だが、業務委託の方にはその用語が
    そのまま当てはまらないため、画面と帳票では「稼働時間」と呼んでいる。
    数量が0の日でも仕事量が分かる唯一の共通指標で、過労運転の防止にも使う。
-   日をまたいだ場合は翌日の時刻として数える */
+   終了日（end_date）が入っていれば、その日数ぶんを足して数える（翌日17時終わりなら34時間など）。
+   終了日が無い古い日報で終了が開始より前なら、翌日の時刻として数える */
+const drToMin = t => { const m = String(t||'').match(/^(\d{1,2}):(\d{2})/); return m ? +m[1]*60 + +m[2] : null; };
+// 業務が何日後に終わったか（同じ日なら0）
+function drEndDays(r) {
+  if (!r?.end_date || !r?.date) return 0;
+  const d = (Date.parse(r.end_date) - Date.parse(r.date)) / 864e5;
+  return d > 0 ? Math.round(d) : 0;
+}
+// 業務開始の分と、開始から終了までの長さ（分）
+function drSpanMin(r) {
+  const a = drToMin(r.start_time), b = drToMin(r.end_time);
+  if (a == null || b == null) return null;
+  const days = drEndDays(r);
+  return { a, days, span: days > 0 ? b - a + days*1440 : (b - a + 1440) % 1440 };
+}
+/* 休憩を「業務開始からの経過分」の [始, 終] に並べる。
+   日をまたぐ業務は時刻だけでは何日目か分からないため、入力した順に時間が進むものとして、
+   ひとつ前の休憩の開始より後で、いちばん早い同じ時刻に置く */
+function drPlaceRests(list, a, span, days) {
+  const parts = (list || []).map(x => [drToMin(x.start), drToMin(x.end)]).filter(([s,e]) => s != null && e != null);
+  const rel = t => (t - a + 1440) % 1440;
+  if (!days) return parts.map(([s,e]) => [rel(s), Math.min(rel(e), span)]);
+  let cur = 0;
+  return parts.map(([s,e]) => {
+    let rs = rel(s); while (rs < cur) rs += 1440;
+    let re = rel(e); while (re < rs) re += 1440;
+    if (rs <= span) cur = rs;
+    return [rs, Math.min(re, span)];
+  });
+}
+// 「17:00」に、日をまたいだ日数を添える（翌17:00、2日後17:00）
+function drEndLabel(r, t) {
+  const s = t ?? hhmm(r.end_time);
+  const d = drEndDays(r);
+  if (!s || !d) return s || '';
+  return (d === 1 ? '翌' : `${d}日後`) + s;
+}
 function drWorkHours(r) {
-  const toMin = t => { const m = String(t||'').match(/^(\d{1,2}):(\d{2})/); return m ? +m[1]*60 + +m[2] : null; };
-  const a = toMin(r.start_time), b = toMin(r.end_time);
-  if (a == null || b == null) return 0;
-  return ((b - a + 24*60) % (24*60)) / 60;
+  const x = drSpanMin(r);
+  return x ? x.span / 60 : 0;
 }
 /* 休憩の合計（時間）。業務時間の中に入っている分だけを数え、重なった休憩は二重に引かない。
    終了が空の休憩や、業務時間の外の休憩（打ち間違い）は数えない */
 function drRestHours(r) {
-  const toMin = t => { const m = String(t||'').match(/^(\d{1,2}):(\d{2})/); return m ? +m[1]*60 + +m[2] : null; };
-  const a = toMin(r.start_time), b = toMin(r.end_time);
-  if (a == null || b == null) return 0;
-  const span = (b - a + 24*60) % (24*60);
+  const x = drSpanMin(r);
+  if (!x) return 0;
   const list = Array.isArray(r.rests) && r.rests.length ? r.rests
     : (r.rest_start ? [{start:r.rest_start, end:r.rest_end}] : []);
-  // 業務開始からの経過分に直す（日付をまたぐ業務でも順番が崩れないように）
-  const rel = t => (t - a + 24*60) % (24*60);
-  const parts = list.map(x => [toMin(x.start), toMin(x.end)])
-    .filter(([s,e]) => s != null && e != null)
-    .map(([s,e]) => [rel(s), Math.min(rel(e), span)])
+  const parts = drPlaceRests(list, x.a, x.span, x.days)
     .filter(([s,e]) => s < e)
-    .sort((x,y) => x[0] - y[0]);
+    .sort((p,q) => p[0] - q[0]);
   let total = 0, cur = 0;
   parts.forEach(([s,e]) => { const from = Math.max(s, cur); if (e > from) { total += e - from; cur = e; } });
   return total / 60;
@@ -2664,6 +2693,7 @@ async function initDailyForm(reportId=null) {
       document.getElementById('drName').value = r.driver_name || '';
       document.getElementById('drStart').value = r.start_time || '';
       document.getElementById('drEnd').value = r.end_time || '';
+      document.getElementById('drEndDay').value = String(Math.min(drEndDays(r), 3));
       document.getElementById('drKm').value = r.distance_km || '';
       document.getElementById('drOdoStart').value = r.start_odometer ?? '';
       document.getElementById('drOdoEnd').value = r.end_odometer ?? '';
@@ -2764,6 +2794,7 @@ async function initDailyForm(reportId=null) {
      'drTripWaitFlag','drTripCargoFlag','drHandoverFlag'].forEach(id => {
       const el = document.getElementById(id); if(el) el.checked = false;
     });
+    document.getElementById('drEndDay').value = '0';
     pendDrRests = [];
     pendDrTrips = [];
     renderDrRests();
@@ -2868,11 +2899,15 @@ function checkContinuousDrivingWarning() {
   const toMin = t => { const [h,m] = String(t).split(':').map(Number); return h*60+m; };
   // 業務開始からの経過分に直す（日をまたいでも順番が崩れないように）
   const rel = t => ((toMin(t) - toMin(start)) % 1440 + 1440) % 1440;
-  const total = rel(end);
+  // 「翌日」などを選んでいれば、その日数ぶん業務が長い
+  const days = +(document.getElementById('drEndDay')?.value || 0);
+  const total = days > 0 ? toMin(end) - toMin(start) + days*1440 : rel(end);
   if (total <= 0) return null;
-  const fmt = m => { const x = (toMin(start) + m) % 1440; return `${String(Math.floor(x/60)).padStart(2,'0')}:${String(x%60).padStart(2,'0')}`; };
-  const rests = pendDrRests.filter(r => r.start && r.end)
-    .map(r => { const a = rel(r.start); let b = rel(r.end); if (b < a) b += 1440; return { s: a, e: Math.min(b, total) }; })
+  const fmt = m => { const x = (toMin(start) + m) % 1440, d = Math.floor((toMin(start) + m) / 1440); return `${d === 1 ? '翌' : d > 1 ? d+'日後' : ''}${String(Math.floor(x/60)).padStart(2,'0')}:${String(x%60).padStart(2,'0')}`; };
+  const rests = (days > 0
+      ? drPlaceRests(pendDrRests.filter(r => r.start && r.end), toMin(start), total, days).map(([s,e]) => ({ s, e }))
+      : pendDrRests.filter(r => r.start && r.end)
+          .map(r => { const a = rel(r.start); let b = rel(r.end); if (b < a) b += 1440; return { s: a, e: Math.min(b, total) }; }))
     .filter(r => r.s < total && r.e > r.s)
     .sort((a,b) => a.s - b.s);
   let cursor = 0, cont = 0, acc = 0;
@@ -3696,7 +3731,7 @@ function renderDrSummary() {
   const names = [...new Set(pendDrTrips.map(t=>t.cli_name).filter(Boolean))];
   el.innerHTML = `<div style="font-weight:600;margin-bottom:4px">提出内容の確認</div>
     <div>${escHtml(v('drD'))}　${escHtml(v('drCar')==='__custom__'?v('drCarCustom'):v('drCar'))}　${escHtml(v('drName'))}</div>
-    <div>業務 ${escHtml(v('drStart'))}〜${escHtml(v('drEnd'))||'（未入力）'}　走行 ${escHtml(v('drKm'))||'—'}km</div>
+    <div>業務 ${escHtml(v('drStart'))}〜${v('drEnd') ? escHtml(({'1':'翌','2':'2日後','3':'3日後'}[v('drEndDay')]||'') + v('drEnd')) : '（未入力）'}　走行 ${escHtml(v('drKm'))||'—'}km</div>
     ${drOdoError() ? `<div style="color:var(--red)">⚠ ${escHtml(drOdoError())}</div>` : ''}
     <div>運行 ${trips}件${names.length?`（${escHtml(names.join('、'))}）`:''}　休憩 ${pendDrRests.length}回</div>
     <div>アルコール 前 ${escHtml(v('drAlcBefore'))||'—'} ／ 後 ${escHtml(v('drAlcAfter'))||'（未入力）'} mg/L</div>`;
@@ -3886,6 +3921,13 @@ async function submitDailyReport() {
     driver_name: document.getElementById('drName').value || '',
     start_time: startTime,
     end_time: endTime,
+    // 日をまたいだときだけ終了日を入れる（同じ日に終わった日報は空）
+    end_date: (() => {
+      const n = +(document.getElementById('drEndDay')?.value || 0);
+      if (!n || !date) return null;
+      const d = new Date(date + 'T00:00:00'); d.setDate(d.getDate() + n);
+      return fmtLocalDate(d);
+    })(),
     distance_km: +km,
     // メーターは任意。代車への乗り換えなどで連続しない日もあるため、入っていれば残す程度にとどめる
     start_odometer: document.getElementById('drOdoStart').value === '' ? null : +document.getElementById('drOdoStart').value,
@@ -4103,7 +4145,7 @@ function renderDailyList() {
           </div>
           <div class="dr-section">
             <span>🏃 ${r.distance_km??'—'}km</span>
-            ${r.start_time?`<span>⏱ ${hhmm(r.start_time)}〜${hhmm(r.end_time)||'?'}</span>`:''}
+            ${r.start_time?`<span>⏱ ${hhmm(r.start_time)}〜${drEndLabel(r)||'?'}</span>`:''}
             ${(r.start_location||r.end_location)?`<span>📍 ${escHtml(r.start_location)||'?'}→${escHtml(r.end_location)||'?'}</span>`:''}
             <span>🍺 前:${r.alc_before??'—'} 後:${r.alc_after??'—'} mg/L</span>
             ${drQtyText(r) ? `<span>📦 ${drQtyText(r)}</span>` : ''}
@@ -4227,7 +4269,7 @@ function downloadDailyReportCsv(list, filenameLabel) {
     '提出者','提出日時','差戻し者','差戻し日時'];
   const rows = list.map(r=>[
     r.date,r.car,r.driver_name,
-    r.start_location||'',r.start_time||'',r.end_location||'',r.end_time||'',
+    r.start_location||'',r.start_time||'',r.end_location||'',(drEndDays(r)?drEndLabel(r,(r.end_time||'').slice(0,5)):(r.end_time||'')),
     fmtHM(drWorkHours(r)), workMinutes(r), r.distance_km||0, r.start_odometer??'', r.end_odometer??'', typeShort(r.type),
     formatRests(r),
     r.tenko_executor||'', TENKO_METHOD_LABEL[r.tenko_method||'face'], r.tenko_method_note||'',
@@ -4333,8 +4375,8 @@ function buildDailyReportHtml(r) {
     <div class="drp-section-title">① 業務の記録</div>
     <table class="drp-table">
       <tr><th>業務開始</th><td>${hhmm(r.start_time)||'—'}${r.start_location?`（${escHtml(r.start_location)}）`:''}</td>
-          <th>業務終了</th><td>${hhmm(r.end_time)||'—'}${r.end_location?`（${escHtml(r.end_location)}）`:''}</td></tr>
-      <tr><th>稼働時間</th><td colspan="3">${fmtHours(drWorkHours(r))}${r.start_time&&r.end_time?`（${hhmm(r.start_time)}〜${hhmm(r.end_time)}）`:''}</td></tr>
+          <th>業務終了</th><td>${drEndLabel(r)||'—'}${r.end_location?`（${escHtml(r.end_location)}）`:''}</td></tr>
+      <tr><th>稼働時間</th><td colspan="3">${fmtHours(drWorkHours(r))}${r.start_time&&r.end_time?`（${hhmm(r.start_time)}〜${drEndLabel(r)}）`:''}</td></tr>
       <tr><th>走行距離</th><td>${r.distance_km??''} km${(r.start_odometer!=null||r.end_odometer!=null)
             ? `　<span style="color:#555">（メーター ${r.start_odometer??'—'} → ${r.end_odometer??'—'}）</span>` : ''}</td>
           <th>休憩</th><td>${escHtml(formatRests(r)) || '—'}</td></tr>

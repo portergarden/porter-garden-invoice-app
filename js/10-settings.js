@@ -1549,6 +1549,11 @@ ALTER TABLE vehicle_assignments ADD COLUMN IF NOT EXISTS bill_company text;     
 ALTER TABLE vehicle_assignments ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'manual';  -- 'manual' | 'daily_report' | 'driver_reg'
 ALTER TABLE daily_reports ADD COLUMN IF NOT EXISTS car_type text;           -- 手入力の車で本人が選んだ種別
 ALTER TABLE daily_reports ADD COLUMN IF NOT EXISTS car_lease_company text;
+-- 業務が日をまたいだときの終了日（同じ日に終わった日報は NULL）
+ALTER TABLE daily_reports ADD COLUMN IF NOT EXISTS end_date date;
+ALTER TABLE daily_reports DROP CONSTRAINT IF EXISTS daily_reports_end_date_check;
+ALTER TABLE daily_reports ADD CONSTRAINT daily_reports_end_date_check
+  CHECK (end_date IS NULL OR (end_date > date AND end_date <= date + 7));
 
 CREATE OR REPLACE FUNCTION public.car_key(t text) RETURNS text
 LANGUAGE sql IMMUTABLE SET search_path = public AS $

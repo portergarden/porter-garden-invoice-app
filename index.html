@@ -1711,7 +1711,13 @@ try {
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
           <div class="fld"><label>業務終了時刻 <span style="color:var(--red)">*</span></label>
-            <input type="time" id="drEnd" onchange="syncDrTenkoTimes()">
+            <div style="display:flex;gap:4px">
+              <select id="drEndDay" style="flex:0 0 auto;width:auto" title="業務を終えた日" onchange="updateDrRestWarning()">
+                <option value="0">当日</option><option value="1">翌日</option><option value="2">2日後</option><option value="3">3日後</option>
+              </select>
+              <input type="time" id="drEnd" style="flex:1;min-width:0" onchange="syncDrTenkoTimes()">
+            </div>
+            <div style="font-size:10px;color:var(--text2);margin-top:2px">日をまたいで帰ってきたときは「翌日」などを選んでください</div>
             <div style="font-size:10px;color:var(--text2);margin-top:2px">⑨の業務後点呼時刻と同じ時刻が入ります。違うときだけ直してください</div>
           </div>
           <div class="fld"><label>帰着地点（業務を終えた場所） <span style="color:var(--red)">*</span></label>
@@ -3461,10 +3467,10 @@ try {
 </div>
 
 
-<script src="js/03-dashboard-daily.js?v=082d0509"></script>
+<script src="js/03-dashboard-daily.js?v=ca7866d0"></script>
 
 
-<script src="js/04-monthly.js?v=663d978e"></script>
+<script src="js/04-monthly.js?v=50dc9ee4"></script>
 
 
 <script src="js/05-driver-portal.js?v=8a6a2fae"></script>
@@ -3482,7 +3488,7 @@ try {
 
 <script src="js/09-analysis.js?v=02debf7f"></script>
 
-<script src="js/10-settings.js?v=c6161cba"></script>
+<script src="js/10-settings.js?v=c8defa76"></script>
 <script src="js/11-push.js?v=1d92ea5f"></script>
 </body>
 </html>

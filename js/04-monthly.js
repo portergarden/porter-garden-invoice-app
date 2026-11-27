@@ -19,7 +19,7 @@ const MR_COLS = [
   {key:'day',      label:'日',  align:'center', pw:4,  screen:false, print:true},
   {key:'dow',      label:'曜日',  align:'center', pw:4,  screen:false, print:true},
   {key:'car',      label:'車番', align:'left',   pw:11, get:r=>escHtml(r.car||'')},
-  {key:'worktime', label:'業務時間帯', align:'center', pw:11, get:r=>(r.start_time||r.end_time)?`${escHtml(hhmm(r.start_time)||'?')}-${escHtml(hhmm(r.end_time)||'?')}`:''},
+  {key:'worktime', label:'業務時間帯', align:'center', pw:11, get:r=>(r.start_time||r.end_time)?`${escHtml(hhmm(r.start_time)||'?')}-${escHtml(drEndLabel(r)||'?')}`:''},
   // 場所は業務記録で見られるので、月報は時刻だけにして1行に収める
   {key:'rest',     label:'休憩', align:'left',   pw:16, get:r=>escHtml((formatRests(r)||'').replace(/（[^）]*）/g,''))},
   {key:'workh',    label:'稼働時間',  align:'right',  pw:8,  get:r=>(r.start_time&&r.end_time)?fmtHM(drWorkHours(r)):''},
